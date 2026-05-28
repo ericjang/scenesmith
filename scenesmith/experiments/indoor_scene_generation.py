@@ -84,17 +84,21 @@ def _get_retrieval_gpu_device() -> str | None:
     Returns:
         Device string like "cuda:7" or None if single GPU / detection fails.
     """
-    try:
-        # Import torch inside function to avoid CUDA initialization before
-        # ProcessPoolExecutor forks workers (fork-after-CUDA causes corruption).
-        import torch
-
-        gpu_count = torch.cuda.device_count()
-        if gpu_count > 1:
-            # Use the last logical GPU for retrieval servers.
-            return f"cuda:{gpu_count - 1}"
-    except ImportError:
-        pass
+    # NB: must NOT call torch.cuda.* here. Even a deferred `import torch`
+    # followed by torch.cuda.device_count() initializes CUDA in this (parent)
+    # process, which poisons the subsequent fork() of the geometry-generation
+    # GPU workers ("Cannot re-initialize CUDA in forked subprocess"). Count
+    # GPUs the same fork-safe way worker_pool._detect_gpu_ids() does: via
+    # CUDA_VISIBLE_DEVICES or /dev/nvidia* device files.
+    cuda_visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    if cuda_visible:
+        ids = [x.strip() for x in cuda_visible.split(",") if x.strip()]
+        gpu_count = len(ids)
+    else:
+        gpu_count = sum(1 for i in range(16) if Path(f"/dev/nvidia{i}").exists())
+    if gpu_count > 1:
+        # Use the last logical GPU for retrieval servers.
+        return f"cuda:{gpu_count - 1}"
     return None
 
 

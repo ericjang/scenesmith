@@ -131,6 +131,9 @@ def filter_downloads(
         download_folders = asset.get("downloadFolders", {})
         default_folder = download_folders.get("default", {})
         filetype_categories = default_folder.get("downloadFiletypeCategories", {})
+        # Newer API returns an empty list for assets with no downloads.
+        if not isinstance(filetype_categories, dict):
+            continue
         zip_category = filetype_categories.get("zip", {})
         download_list = zip_category.get("downloads", [])
 

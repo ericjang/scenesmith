@@ -18,6 +18,18 @@ from omegaconf.omegaconf import open_dict
 # Need to import bpy first to avoid potential symbol loading issues.
 import bpy  # noqa: F401
 
+# aarch64 OAuth fallback: when OPENAI_API_KEY is unset, route the
+# openai-agents Runner through chatgpt.com via OAuth tokens written by
+# `python -m models.chatgpt login`. See oauth_bootstrap.py for details.
+if not os.environ.get("OPENAI_API_KEY"):
+    try:
+        import oauth_bootstrap  # noqa: F401
+        oauth_bootstrap.bootstrap()
+    except Exception as _e:
+        logging.getLogger(__name__).warning(
+            "OAuth bootstrap failed (%s); falling back to OPENAI_API_KEY", _e
+        )
+
 # isort: on
 
 from scenesmith.utils.logging import FileLoggingContext
