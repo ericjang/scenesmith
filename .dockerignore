@@ -5,6 +5,8 @@ export_logs/
 # Data directories (mounted at runtime).
 data/
 external/checkpoints/
+!scenesmith/prompts/data/
+!scenesmith/prompts/data/**
 
 # Virtual environments.
 .venv/

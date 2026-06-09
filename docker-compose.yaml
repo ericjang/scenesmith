@@ -9,11 +9,13 @@ services:
       - NVIDIA_VISIBLE_DEVICES=all
     volumes:
       # Data directories (download on host, mount into container).
-      - ./data:/app/data
+      - ${SCENESMITH_DATA_DIR:-./data}:/app/data
       # SAM3D model checkpoints (requires HuggingFace auth).
-      - ./external/checkpoints:/app/external/checkpoints
+      - ${SCENESMITH_CHECKPOINTS_DIR:-./external/checkpoints}:/app/external/checkpoints
+      # Prompt assets used by the scene generation pipeline.
+      - ${SCENESMITH_PROMPTS_DATA_DIR:-./scenesmith/prompts/data}:/app/scenesmith/prompts/data:ro
       # Generated scene outputs.
-      - ./outputs:/app/outputs
+      - ${SCENESMITH_OUTPUTS_DIR:-./outputs}:/app/outputs
     # Required for bubblewrap (GPU isolation for multi-GPU Blender rendering).
     cap_add:
       - SYS_ADMIN

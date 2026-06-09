@@ -132,6 +132,10 @@ class SAM3DPipelineManager:
                 "SAM3D is not installed. Please run scripts/install_sam3d.sh"
             ) from e
 
+        cls._patch_cuda_trunc_normal_for_blackwell()
+        cls._patch_sam3_encoder_cuda_reductions()
+        cls._patch_sam3_decoder_ffn_dtype()
+
         # Monkey-patch render_utils to use gsplat backend instead of inria.
         # The SAM3D code defaults to "inria" backend which requires
         # diff_gaussian_rasterization (not available via pip). We have gsplat
@@ -149,6 +153,11 @@ class SAM3DPipelineManager:
         console_logger.debug(f"Loading SAM3 image model from {sam3_checkpoint}")
         load_start = time.time()
         sam3_model = build_sam3_image_model(checkpoint_path=str(sam3_checkpoint))
+        if torch.cuda.is_available():
+            # SAM3 image inference uses bfloat16 autocast internally. Keep model
+            # weights in the same dtype to avoid bf16 activation x float weight
+            # matmul failures on GB300.
+            sam3_model = sam3_model.to(dtype=torch.bfloat16)
         console_logger.debug(f"SAM3 model built in {time.time() - load_start:.2f}s")
         cls._sam3_model = Sam3Processor(sam3_model)
         console_logger.debug("Sam3Processor created")
@@ -165,6 +174,14 @@ class SAM3DPipelineManager:
         # Disable model compilation to avoid warmup bug (missing run_layout_model
         # method). This follows the official demo.py pattern.
         config.compile_model = False
+
+        # GB300/aarch64 currently hits a SAM3D inference mismatch where autocast
+        # feeds bfloat16 activations into float32 weights. Use float32 for the
+        # pipeline to keep generated-asset inference on a single dtype.
+        if "dtype" in config:
+            config.dtype = "float32"
+        if "shape_model_dtype" in config:
+            config.shape_model_dtype = "float32"
 
         # Use nvdiffrast rendering engine for full quality (matches demo_text_to_3d.py).
         # Pre-initializing nvdiffrast before Warp (via _pre_init_nvdiffrast) ensures
@@ -202,6 +219,143 @@ class SAM3DPipelineManager:
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+
+    @classmethod
+    def _patch_cuda_trunc_normal_for_blackwell(cls) -> None:
+        """Avoid Torch jiterator erfinv during CUDA-side model initialization.
+
+        Torch 2.11 + CUDA 12.8 can still ask NVRTC for sm_103 exactly on GB300
+        when CUDA tensors hit erfinv through trunc_normal_. SAM3D loads
+        checkpoints immediately after constructing these modules, so skipping
+        this initializer during construction is safe and avoids the bad JIT path.
+        """
+        if getattr(torch.nn.init.trunc_normal_, "_scenesmith_gb300_patched", False):
+            return
+
+        original_trunc_normal = torch.nn.init.trunc_normal_
+
+        def _gb300_safe_trunc_normal_(tensor, *args, **kwargs):
+            if tensor.is_cuda:
+                return tensor
+            return original_trunc_normal(tensor, *args, **kwargs)
+
+        _gb300_safe_trunc_normal_._scenesmith_gb300_patched = True
+        torch.nn.init.trunc_normal_ = _gb300_safe_trunc_normal_
+
+    @classmethod
+    def _patch_sam3_encoder_cuda_reductions(cls) -> None:
+        """Avoid SAM3 CUDA JIT reductions that request sm_103 via NVRTC."""
+        try:
+            from sam3.model import encoder as sam3_encoder
+        except ImportError:
+            console_logger.warning("Could not patch SAM3 encoder reductions")
+            return
+
+        transformer_encoder = sam3_encoder.TransformerEncoder
+        if getattr(
+            transformer_encoder._prepare_multilevel_features,
+            "_scenesmith_gb300_patched",
+            False,
+        ):
+            return
+
+        def _gb300_prepare_multilevel_features(self, srcs, masks, pos_embeds):
+            assert len(srcs) == self.num_feature_levels, (
+                "mismatch between expected and received # of feature levels"
+            )
+
+            src_flatten = []
+            mask_flatten = []
+            lvl_pos_embed_flatten = []
+            spatial_shapes_list = []
+            has_mask = masks is not None and masks[0] is not None
+            for lvl, (src, mask, pos_embed) in enumerate(zip(srcs, masks, pos_embeds)):
+                _bs, _c, h, w = src.shape
+                spatial_shapes_list.append((h, w))
+
+                src = src.flatten(2).transpose(1, 2)
+                if has_mask:
+                    mask = mask.flatten(1)
+                pos_embed = pos_embed.flatten(2).transpose(1, 2)
+                if self.level_embed is not None:
+                    lvl_pos_embed = pos_embed + self.level_embed[lvl].view(1, 1, -1)
+                else:
+                    lvl_pos_embed = pos_embed
+                lvl_pos_embed_flatten.append(lvl_pos_embed)
+                src_flatten.append(src)
+                if has_mask:
+                    mask_flatten.append(mask)
+
+            src_flatten = torch.cat(src_flatten, 1)
+            mask_flatten = torch.cat(mask_flatten, 1) if has_mask else None
+            lvl_pos_embed_flatten = torch.cat(lvl_pos_embed_flatten, 1)
+            spatial_shapes = torch.tensor(
+                spatial_shapes_list, dtype=torch.long, device=src_flatten.device
+            )
+
+            level_starts = [0]
+            running = 0
+            for h, w in spatial_shapes_list[:-1]:
+                running += h * w
+                level_starts.append(running)
+            level_start_index = torch.tensor(
+                level_starts, dtype=torch.long, device=src_flatten.device
+            )
+
+            if has_mask:
+                valid_ratios = torch.stack(
+                    [sam3_encoder.get_valid_ratio(m) for m in masks], 1
+                )
+            else:
+                valid_ratios = torch.ones(
+                    (src_flatten.shape[0], self.num_feature_levels, 2),
+                    device=src_flatten.device,
+                )
+
+            return (
+                src_flatten,
+                mask_flatten,
+                lvl_pos_embed_flatten,
+                level_start_index,
+                valid_ratios,
+                spatial_shapes,
+            )
+
+        _gb300_prepare_multilevel_features._scenesmith_gb300_patched = True
+        transformer_encoder._prepare_multilevel_features = (
+            _gb300_prepare_multilevel_features
+        )
+        console_logger.info("Patched SAM3 encoder CUDA reductions for GB300")
+
+    @classmethod
+    def _patch_sam3_decoder_ffn_dtype(cls) -> None:
+        """Keep SAM3 decoder FFN inputs aligned with layer weight dtype."""
+        try:
+            from sam3.model import decoder as sam3_decoder
+        except ImportError:
+            console_logger.warning("Could not patch SAM3 decoder FFN dtype")
+            return
+
+        decoder_layer = sam3_decoder.TransformerDecoderLayer
+        if getattr(decoder_layer.forward_ffn, "_scenesmith_gb300_patched", False):
+            return
+
+        def _gb300_forward_ffn(self, tgt):
+            input_dtype = tgt.dtype
+            weight_dtype = self.linear1.weight.dtype
+            if tgt.dtype != weight_dtype:
+                tgt = tgt.to(weight_dtype)
+            with torch.amp.autocast(device_type="cuda", enabled=False):
+                tgt2 = self.linear2(self.dropout3(self.activation(self.linear1(tgt))))
+            tgt = tgt + self.dropout4(tgt2)
+            tgt = self.norm3(tgt)
+            if tgt.dtype != input_dtype:
+                tgt = tgt.to(input_dtype)
+            return tgt
+
+        _gb300_forward_ffn._scenesmith_gb300_patched = True
+        decoder_layer.forward_ffn = _gb300_forward_ffn
+        console_logger.info("Patched SAM3 decoder FFN dtype alignment for GB300")
 
     @classmethod
     def _pre_init_nvdiffrast(cls) -> None:
@@ -350,22 +504,26 @@ def generate_mask(
             "object_description is required when mode='object_description'"
         )
 
-    # Set image in processor.
-    inference_state = sam3_processor.set_image(image)
+    autocast_enabled = torch.cuda.is_available()
+    with torch.autocast(
+        device_type="cuda", dtype=torch.bfloat16, enabled=autocast_enabled
+    ):
+        # Set image in processor.
+        inference_state = sam3_processor.set_image(image)
 
-    if mode == "foreground":
-        # For foreground segmentation, detect "background" and invert the mask.
-        prompt = "background"
-    else:
-        # Use the object description that generated the image for better
-        # segmentation. This provides semantic context about what to segment.
-        prompt = object_description
+        if mode == "foreground":
+            # For foreground segmentation, detect "background" and invert the mask.
+            prompt = "background"
+        else:
+            # Use the object description that generated the image for better
+            # segmentation. This provides semantic context about what to segment.
+            prompt = object_description
 
-    # Generate segmentation.
-    # set_text_prompt returns updated inference_state with masks/scores.
-    inference_state = sam3_processor.set_text_prompt(
-        state=inference_state, prompt=prompt
-    )
+        # Generate segmentation.
+        # set_text_prompt returns updated inference_state with masks/scores.
+        inference_state = sam3_processor.set_text_prompt(
+            state=inference_state, prompt=prompt
+        )
 
     # Extract results from inference_state.
     masks = inference_state["masks"]
@@ -373,7 +531,7 @@ def generate_mask(
 
     # Convert tensors to numpy (move from GPU to CPU if needed).
     if torch.is_tensor(scores):
-        scores = scores.cpu().numpy()
+        scores = scores.float().cpu().numpy()
     if torch.is_tensor(masks):
         masks = masks.cpu().numpy()
 

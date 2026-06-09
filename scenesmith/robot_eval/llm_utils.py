@@ -37,7 +37,7 @@ async def structured_llm_call(
     single-turn LLM calls without tools.
 
     Args:
-        model: Model name (e.g., "gpt-5.2").
+        model: Model name (e.g., "gpt-5.5").
         system_prompt: System instructions for the LLM.
         user_input: User message/query.
         output_type: Pydantic model class for structured output.

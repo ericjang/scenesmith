@@ -435,10 +435,10 @@ class TestTurnTrimmingSessionUnit:
                     "enabled": True,
                     "keep_last_n_turns": 2,
                     "enable_summarization": False,  # Disabled for unit tests
-                    "summarization_model": "gpt-5.2",
+                    "summarization_model": "gpt-5.5",
                     "summarization_thinking": "low",
                 },
-                "openai": {"model": "gpt-5.2"},
+                "openai": {"model": "gpt-5.5"},
             }
         )
 

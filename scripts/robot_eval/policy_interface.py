@@ -224,8 +224,8 @@ async def main():
     )
     parser.add_argument(
         "--model",
-        default="gpt-5.2",
-        help="Model for policy interface agent (default: gpt-5.2)",
+        default="gpt-5.5",
+        help="Model for policy interface agent (default: gpt-5.5)",
     )
     parser.add_argument(
         "--output-json",

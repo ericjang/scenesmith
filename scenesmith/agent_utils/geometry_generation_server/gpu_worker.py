@@ -250,7 +250,7 @@ def gpu_worker_main(
                 processing_time = time.time() - start_time
                 end_to_end_latency = time.time() - message.received_timestamp
                 failed_requests += 1
-                logger.error(f"Request {message.request_id} failed: {e}")
+                logger.exception(f"Request {message.request_id} failed: {e}")
 
                 result_queue.put(
                     WorkResult(

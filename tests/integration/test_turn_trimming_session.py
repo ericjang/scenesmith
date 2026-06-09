@@ -1,7 +1,7 @@
 """Integration tests for TurnTrimmingSession.
 
 These tests make real OpenAI API calls to verify summarization works correctly.
-Uses gpt-5.2 with low thinking effort for cost efficiency.
+Uses gpt-5.5 with low thinking effort for cost efficiency.
 """
 
 from pathlib import Path
@@ -35,10 +35,10 @@ async def test_turn_trimming_session_with_real_summarization(tmp_path: Path):
                 "enabled": True,
                 "keep_last_n_turns": 2,
                 "enable_summarization": True,
-                "summarization_model": "gpt-5.2",
+                "summarization_model": "gpt-5.5",
                 "summarization_thinking": "low",
             },
-            "openai": {"model": "gpt-5.2"},
+            "openai": {"model": "gpt-5.5"},
         }
     )
 
@@ -174,10 +174,10 @@ async def test_summarization_caching(tmp_path: Path):
                 "enabled": True,
                 "keep_last_n_turns": 1,
                 "enable_summarization": True,
-                "summarization_model": "gpt-5.2",
+                "summarization_model": "gpt-5.5",
                 "summarization_thinking": "low",
             },
-            "openai": {"model": "gpt-5.2"},
+            "openai": {"model": "gpt-5.5"},
         }
     )
 
@@ -217,10 +217,10 @@ async def test_image_only_turn_summarization(tmp_path: Path):
                 "enabled": True,
                 "keep_last_n_turns": 1,
                 "enable_summarization": True,
-                "summarization_model": "gpt-5.2",
+                "summarization_model": "gpt-5.5",
                 "summarization_thinking": "low",
             },
-            "openai": {"model": "gpt-5.2"},
+            "openai": {"model": "gpt-5.5"},
         }
     )
 
@@ -267,10 +267,10 @@ async def test_mixed_content_preservation(tmp_path: Path):
                 "enabled": True,
                 "keep_last_n_turns": 1,
                 "enable_summarization": True,
-                "summarization_model": "gpt-5.2",
+                "summarization_model": "gpt-5.5",
                 "summarization_thinking": "low",
             },
-            "openai": {"model": "gpt-5.2"},
+            "openai": {"model": "gpt-5.5"},
         }
     )
 

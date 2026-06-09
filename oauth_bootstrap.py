@@ -246,12 +246,12 @@ if __name__ == "__main__":
     # async path (agents Runner)
     c = make_async_client()
     async def _a():
-        r = await c.responses.create(model="gpt-5.2", instructions="Be terse.",
+        r = await c.responses.create(model="gpt-5.5", instructions="Be terse.",
                                      input=[{"role": "user", "content": "Reply exactly: async ok"}], stream=False)
         print(r.output_text)
     asyncio.run(_a())
     # sync path (VLMService) — constructed with no args, should auto-route
     s = OpenAI()
-    r = s.responses.create(model="gpt-5.2", input=[{"role": "user", "content": "Reply exactly: sync ok"}],
+    r = s.responses.create(model="gpt-5.5", input=[{"role": "user", "content": "Reply exactly: sync ok"}],
                            reasoning={"effort": "low"}, text={"verbosity": "low"})
     print(r.output_text)

@@ -74,7 +74,7 @@ class TestPredicateResolver:
     @pytest.fixture
     def cfg(self):
         """Create test config."""
-        return create_robot_eval_config(model="gpt-5.2")
+        return create_robot_eval_config(model="gpt-5.5")
 
     def _create_mock_scene(self):
         """Create a mock scene with test objects."""
@@ -214,7 +214,7 @@ class TestPolicyInterfaceAgent:
     @pytest.fixture
     def cfg(self):
         """Create test config."""
-        return create_robot_eval_config(model="gpt-5.2")
+        return create_robot_eval_config(model="gpt-5.5")
 
     def test_agent_creation(self, cfg):
         """Test that PolicyInterfaceAgent can be instantiated."""

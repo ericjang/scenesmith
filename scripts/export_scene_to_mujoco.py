@@ -208,8 +208,22 @@ def parse_transform_dict(transform_data: dict) -> RigidTransform:
     return RigidTransform(rotation_matrix, translation)
 
 
+def remap_stale_scene_path(path: Path, scene_dir: Path) -> Path:
+    """Map stale absolute generated paths back to a moved scene directory."""
+    if not path.is_absolute() or path.exists():
+        return path
+    parts = path.parts
+    for i, part in enumerate(parts):
+        if part.startswith("scene_"):
+            candidate = scene_dir / Path(*parts[i + 1 :])
+            if candidate.exists():
+                return candidate
+            break
+    return path
+
+
 def expand_composite_to_members(
-    obj: SceneObject, room_offset: np.ndarray
+    obj: SceneObject, room_offset: np.ndarray, scene_dir: Path
 ) -> list[tuple[Path, RigidTransform, str]]:
     """Expand composite object into (sdf_path, transform, name) tuples.
 
@@ -235,7 +249,7 @@ def expand_composite_to_members(
             sdf_path_str = asset.get("sdf_path")
             if not sdf_path_str:
                 continue
-            sdf_path = Path(sdf_path_str)
+            sdf_path = remap_stale_scene_path(Path(sdf_path_str), scene_dir)
             transform = parse_transform_dict(asset.get("transform", {}))
             # Apply room offset.
             new_pos = transform.translation() + room_offset
@@ -246,7 +260,7 @@ def expand_composite_to_members(
         # Container.
         container = metadata.get("container_asset", {})
         if container.get("sdf_path"):
-            sdf_path = Path(container["sdf_path"])
+            sdf_path = remap_stale_scene_path(Path(container["sdf_path"]), scene_dir)
             transform = parse_transform_dict(container.get("transform", {}))
             new_pos = transform.translation() + room_offset
             new_transform = RigidTransform(R=transform.rotation(), p=new_pos)
@@ -258,7 +272,7 @@ def expand_composite_to_members(
             sdf_path_str = asset.get("sdf_path")
             if not sdf_path_str:
                 continue
-            sdf_path = Path(sdf_path_str)
+            sdf_path = remap_stale_scene_path(Path(sdf_path_str), scene_dir)
             transform = parse_transform_dict(asset.get("transform", {}))
             new_pos = transform.translation() + room_offset
             new_transform = RigidTransform(R=transform.rotation(), p=new_pos)
@@ -1067,6 +1081,7 @@ def export_scene_to_mujoco(
     output_dir.mkdir(parents=True, exist_ok=True)
     meshes_dir = output_dir / "meshes"
     meshes_dir.mkdir(exist_ok=True)
+    scene_dir = output_dir.parent
 
     output_path = output_dir / "scene.xml"
 
@@ -1176,7 +1191,7 @@ def export_scene_to_mujoco(
             # Handle composite objects by expanding into member components.
             composite_type = obj.metadata.get("composite_type")
             if composite_type in ("stack", "pile", "filled_container"):
-                members = expand_composite_to_members(obj, room_offset)
+                members = expand_composite_to_members(obj, room_offset, scene_dir)
                 # Use parent object_id directly for uniqueness.
                 parent_id = str(obj.object_id)
                 for idx, (sdf_path, transform, name) in enumerate(members):
@@ -1648,6 +1663,20 @@ def get_float(parent: ET.Element, tag: str, default: float) -> float:
     return default
 
 
+def set_joint_scalar_or_first(joint: mujoco._specs.MjsJoint, attr: str, value: float) -> None:
+    """Set a joint scalar field across MuJoCo spec API versions."""
+    try:
+        setattr(joint, attr, value)
+        return
+    except TypeError:
+        pass
+
+    current = getattr(joint, attr)
+    values = np.asarray(current, dtype=float).copy()
+    values.flat[0] = value
+    setattr(joint, attr, values)
+
+
 def add_joint_from_sdf(
     body: mujoco._specs.MjsBody,
     joint_elem: ET.Element,
@@ -1717,11 +1746,11 @@ def add_joint_from_sdf(
         if dynamics_elem is not None:
             damping = get_float(dynamics_elem, "damping", 0.0)
             if damping > 0:
-                joint.damping = damping
+                set_joint_scalar_or_first(joint, "damping", damping)
 
             friction = get_float(dynamics_elem, "friction", 0.0)
             if friction > 0:
-                joint.frictionloss = friction
+                set_joint_scalar_or_first(joint, "frictionloss", friction)
 
 
 def add_geom_from_sdf(

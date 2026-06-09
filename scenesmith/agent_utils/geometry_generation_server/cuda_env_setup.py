@@ -230,8 +230,12 @@ def ensure_cuda_env() -> bool:
     # This is critical for nvdiffrast JIT compilation to work correctly.
     compute_cap = detect_gpu_compute_capability()
     if compute_cap:
-        os.environ["TORCH_CUDA_ARCH_LIST"] = compute_cap
-        console_logger.info(f"Set TORCH_CUDA_ARCH_LIST to {compute_cap}")
+        torch_arch = _normalize_torch_cuda_arch(compute_cap)
+        os.environ["TORCH_CUDA_ARCH_LIST"] = torch_arch
+        console_logger.info(
+            f"Set TORCH_CUDA_ARCH_LIST to {torch_arch} "
+            f"(detected compute capability {compute_cap})"
+        )
     else:
         # Fallback for L40S GPU (common in this environment).
         os.environ["TORCH_CUDA_ARCH_LIST"] = "8.9"
@@ -258,6 +262,30 @@ def ensure_cuda_env() -> bool:
     except ImportError:
         console_logger.debug("Warp not installed - skipping mempool configuration")
 
+    try:
+        import torch
+
+        if hasattr(torch.backends.cuda, "enable_cudnn_sdp"):
+            torch.backends.cuda.enable_cudnn_sdp(False)
+            console_logger.info(
+                "Disabled cuDNN scaled-dot-product attention backend"
+            )
+    except ImportError:
+        console_logger.debug("Torch not installed - skipping SDPA backend setup")
+
     _cuda_env_configured = True
     console_logger.info("CUDA environment configured successfully for nvdiffrast")
     return True
+
+
+def _normalize_torch_cuda_arch(compute_cap: str) -> str:
+    """Map detected compute capability to a Torch arch list value.
+
+    GB300 reports sm_103 / compute capability 10.3, but CUDA 12.8's NVRTC does
+    not accept an exact 10.3 architecture. Use Blackwell 10.0 with PTX so the
+    driver can JIT to the concrete device.
+    """
+    major, _, _minor = compute_cap.partition(".")
+    if major == "10":
+        return "10.0+PTX"
+    return compute_cap

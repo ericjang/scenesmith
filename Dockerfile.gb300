@@ -1,0 +1,267 @@
+# GB300/aarch64 Dockerfile for SceneSmith.
+#
+# This image is intentionally separate from Dockerfile because the GB300 nodes
+# are ARM64 Blackwell machines. Use CUDA 12.8 and Python 3.12 to match the
+# aarch64 branch dependency constraints.
+
+FROM nvidia/cuda:12.8.1-devel-ubuntu24.04 AS base
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash \
+    bubblewrap \
+    build-essential \
+    ca-certificates \
+    cmake \
+    curl \
+    git \
+    git-lfs \
+    libccd-dev \
+    libdbus-1-3 \
+    libegl1 \
+    libfcl-dev \
+    libfontconfig1 \
+    libfreetype6 \
+    libgl1 \
+    libglib2.0-0 \
+    libglu1-mesa \
+    libgomp1 \
+    libxi6 \
+    libxinerama1 \
+    libxkbcommon0 \
+    libxrandr2 \
+    libxrender1 \
+    libsm6 \
+    libspatialindex-dev \
+    libx11-6 \
+    libxcursor1 \
+    libxext6 \
+    libxxf86vm1 \
+    ninja-build \
+    pkg-config \
+    python3.12 \
+    python3.12-dev \
+    python3.12-venv \
+    unzip \
+    wget \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN update-alternatives --install /usr/bin/python3 python3 /usr/bin/python3.12 1 \
+    && update-alternatives --install /usr/bin/python python /usr/bin/python3.12 1
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /usr/local/bin/
+
+ENV CUDA_HOME=/usr/local/cuda-12.8
+ENV PATH="${CUDA_HOME}/bin:${PATH}"
+ENV LD_LIBRARY_PATH="${CUDA_HOME}/lib64:${LD_LIBRARY_PATH}"
+ENV NVIDIA_VISIBLE_DEVICES=all
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility,graphics
+ENV GLIBC_TUNABLES=glibc.rtld.optional_static_tls=2000000
+ENV LIDRA_SKIP_INIT=1
+ENV ATTN_BACKEND=sdpa
+ENV SPARSE_ATTN_BACKEND=sdpa
+ENV TORCH_CUDA_ARCH_LIST="10.0+PTX"
+ENV CUMM_CUDA_ARCH_LIST="9.0;10.0+PTX"
+ENV CUMM_CUDA_VERSION=12.8
+ENV UV_LINK_MODE=copy
+
+WORKDIR /app
+
+FROM base AS deps
+
+COPY pyproject.toml uv.lock .python-version README.md ./
+RUN uv sync --frozen
+
+FROM base AS bpy
+
+ARG BUILD_JOBS=16
+ARG BLENDER_VERSION=v4.5.4
+ARG OIIO_VERSION=v2.5.18.0
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bison \
+    flex \
+    git-lfs \
+    libavcodec-dev \
+    libavdevice-dev \
+    libavfilter-dev \
+    libavformat-dev \
+    libavutil-dev \
+    libboost-filesystem-dev \
+    libboost-thread-dev \
+    libbz2-dev \
+    libepoxy-dev \
+    libfftw3-dev \
+    libfmt-dev \
+    libgif-dev \
+    libgl1-mesa-dev \
+    libglew-dev \
+    libglu1-mesa-dev \
+    libharfbuzz-dev \
+    libheif-dev \
+    libjpeg-turbo8-dev \
+    liblzma-dev \
+    libopenexr-dev \
+    libpng-dev \
+    libraw-dev \
+    libsndfile1-dev \
+    libsqlite3-dev \
+    libssl-dev \
+    libswresample-dev \
+    libswscale-dev \
+    libtiff-dev \
+    libwebp-dev \
+    libx11-dev \
+    libxcursor-dev \
+    libxi-dev \
+    libxinerama-dev \
+    libxrandr-dev \
+    libxxf86vm-dev \
+    pybind11-dev \
+    python3-numpy \
+    robin-map-dev \
+    subversion \
+    yasm \
+    zlib1g-dev \
+    zstd \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build
+
+RUN git clone --depth 1 --branch "${OIIO_VERSION}" https://github.com/AcademySoftwareFoundation/OpenImageIO.git oiio \
+    && cmake -S oiio -B oiio_build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/opt/oiio \
+        -DBUILD_SHARED_LIBS=ON \
+        -DOIIO_BUILD_TESTS=OFF \
+        -DOIIO_BUILD_TOOLS=OFF \
+        -DOIIO_BUILD_DOCS=OFF \
+        -DOIIO_BUILD_PYTHON=OFF \
+        -DUSE_QT=OFF \
+        -DUSE_OPENCV=OFF \
+        -DUSE_FFMPEG=OFF \
+        -DUSE_OPENVDB=OFF \
+        -DUSE_PTEX=OFF \
+        -DUSE_OCIO=OFF \
+        -DUSE_OPENJPEG=OFF \
+    && cmake --build oiio_build --target install --parallel "${BUILD_JOBS}" \
+    && rm -rf oiio oiio_build
+
+RUN git clone --depth 1 --branch "${BLENDER_VERSION}" https://projects.blender.org/blender/blender.git \
+    && cd blender \
+    && git lfs install --local \
+    && git lfs pull \
+    && cd /build \
+    && cmake -S blender -B blender_build -G Ninja \
+        -C blender/build_files/cmake/config/bpy_module.cmake \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/opt/bpy312 \
+        -DWITH_INSTALL_PORTABLE=ON \
+        -DPYTHON_VERSION=3.12 \
+        -DPYTHON_EXECUTABLE=/usr/bin/python3.12 \
+        -DPYTHON_INCLUDE_DIR=/usr/include/python3.12 \
+        -DPYTHON_LIBRARY=/usr/lib/aarch64-linux-gnu/libpython3.12.so \
+        -DOPENIMAGEIO_ROOT_DIR=/opt/oiio \
+        -DOPENIMAGEIO_INCLUDE_DIR=/opt/oiio/include \
+        -DOPENIMAGEIO_LIBRARY=/opt/oiio/lib/libOpenImageIO.so \
+        -DOPENIMAGEIO_UTIL_LIBRARY=/opt/oiio/lib/libOpenImageIO_Util.so \
+        -DWITH_CYCLES=OFF \
+        -DWITH_OPENVDB=OFF \
+        -DWITH_OPENCOLORIO=OFF \
+        -DWITH_OPENIMAGEDENOISE=OFF \
+        -DWITH_ALEMBIC=OFF \
+        -DWITH_USD=OFF \
+        -DWITH_VULKAN_BACKEND=OFF \
+        -DWITH_MOD_FLUID=OFF \
+        -DWITH_QUADRIFLOW=OFF \
+        -DWITH_CODEC_FFMPEG=ON \
+    && cmake --build blender_build --target install --parallel "${BUILD_JOBS}" \
+    && rm -rf blender blender_build
+
+FROM deps AS sam3d
+
+ARG INSTALL_SAM3D=false
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libegl1-mesa-dev \
+    libx11-dev \
+    libxext-dev \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/install_sam3d_docker.sh scripts/install_sam3d_docker.sh
+RUN if [ "${INSTALL_SAM3D}" = "true" ]; then \
+        UV_NO_CONFIG=1 TORCH_CUDA_ARCH_LIST="10.0+PTX" \
+        bash scripts/install_sam3d_docker.sh; \
+    else \
+        echo "Skipping SAM3D source build; pass --build-arg INSTALL_SAM3D=true to include it."; \
+    fi
+
+FROM sam3d AS app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libavcodec60 \
+    libavdevice60 \
+    libavfilter9 \
+    libavformat60 \
+    libavutil58 \
+    libboost-filesystem1.83.0 \
+    libboost-thread1.83.0 \
+    libbz2-1.0 \
+    libdbus-1-3 \
+    libegl1 \
+    libepoxy0 \
+    libffi8 \
+    libfftw3-single3 \
+    libfmt9 \
+    libfreetype6 \
+    libgif7 \
+    libgl1 \
+    libglew2.2 \
+    libglu1-mesa \
+    libharfbuzz0b \
+    libheif1 \
+    libjpeg-turbo8 \
+    liblzma5 \
+    libopenexr-3-1-30 \
+    libpng16-16t64 \
+    libraw23 \
+    libsndfile1 \
+    libsqlite3-0 \
+    libssl3t64 \
+    libswresample4 \
+    libswscale7 \
+    libtiff6 \
+    libwayland-client0 \
+    libwayland-egl1 \
+    libwebp7 \
+    libwebpdemux2 \
+    libwebpmux3 \
+    libx11-6 \
+    libxcursor1 \
+    libxi6 \
+    libxinerama1 \
+    libxkbcommon0 \
+    libxrandr2 \
+    libxxf86vm1 \
+    libzstd1 \
+    python3-numpy \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=bpy /opt/oiio /opt/oiio
+COPY --from=bpy /opt/bpy312 /opt/bpy312
+COPY . .
+
+RUN find /app/scenesmith -name "__pycache__" -type d -exec rm -rf {} + 2>/dev/null; true
+
+ENV SCENESMITH_ROOT=/app
+ENV VIRTUAL_ENV=/app/.venv
+ENV PATH="${VIRTUAL_ENV}/bin:${PATH}"
+ENV PYTHONPATH=/app/docker/open3d_compat:/app:/app/external/sam-3d-objects:/opt/bpy312:/opt/oiio/lib/python3.12/site-packages
+ENV LD_LIBRARY_PATH=/opt/bpy312/bpy:/opt/oiio/lib:${LD_LIBRARY_PATH}
+ENV BLENDER_SYSTEM_RESOURCES=/opt/bpy312/bpy/4.5
+ENV PYTHONUNBUFFERED=1
+
+RUN uv pip install igraph==0.11.8 ipyevents==2.0.2 ipycanvas==0.14.1 lightning==2.5.5 psutil==7.1.3 warp-lang==1.10.0
+
+SHELL ["/bin/bash", "-lc"]
+
+CMD ["bash", "-lc", "source /app/env.aarch64.sh && python - <<'PY'\nimport platform\nimport bpy\nimport torch\nimport scenesmith\nprint('SceneSmith GB300 container')\nprint('arch:', platform.machine())\nprint('bpy:', bpy.app.version_string)\nprint('torch:', torch.__version__, 'cuda:', torch.version.cuda, 'available:', torch.cuda.is_available())\nif torch.cuda.is_available():\n    print('cuda device:', torch.cuda.get_device_name(0))\nprint('scenesmith:', scenesmith.__file__)\nPY"]

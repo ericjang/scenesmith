@@ -3,7 +3,14 @@
 # Sets up runtime env vars that the build doesn't bake in.
 
 # Activate the venv if not already active.
-[ -z "${VIRTUAL_ENV:-}" ] && source /home/dev/.venv/bin/activate
+SCENESMITH_ROOT="${SCENESMITH_ROOT:-/workspace}"
+if [ -z "${VIRTUAL_ENV:-}" ]; then
+    if [ -f "${SCENESMITH_ROOT}/.venv/bin/activate" ]; then
+        source "${SCENESMITH_ROOT}/.venv/bin/activate"
+    elif [ -f /home/dev/.venv/bin/activate ]; then
+        source /home/dev/.venv/bin/activate
+    fi
+fi
 
 # CUDA 12.8 toolkit (for any runtime nvcc invocations / nvdiffrast JIT).
 export CUDA_HOME=/usr/local/cuda-12.8
@@ -11,7 +18,7 @@ export PATH=$CUDA_HOME/bin:${PATH:-}
 export LD_LIBRARY_PATH=$CUDA_HOME/lib64${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 
 # Our locally-built OIIO 2.5 (apt OIIO is 2.2 — too old for Blender 4.5).
-export LD_LIBRARY_PATH=/workspace/build/oiio_install/lib:$LD_LIBRARY_PATH
+export LD_LIBRARY_PATH=${SCENESMITH_ROOT}/build/oiio_install/lib:$LD_LIBRARY_PATH
 
 # Open3D's pybind .so on aarch64+py3.12 needs a larger static TLS reserve.
 export GLIBC_TUNABLES="glibc.rtld.optional_static_tls=2000000"

@@ -26,7 +26,7 @@ class VLMService:
         """
         self.client = OpenAI()
         # Cache for model type detection.
-        self._reasoning_models = {"gpt-5", "gpt-5.2", "o3", "o4"}
+        self._reasoning_model_prefixes = ("gpt-5", "o3", "o4")
         self.service_tier = service_tier
 
     def create_completion(
@@ -55,7 +55,7 @@ class VLMService:
             Response content as string.
         """
         # Check if model supports reasoning.
-        if model in self._reasoning_models:
+        if model.startswith(self._reasoning_model_prefixes):
             # Use Responses API with reasoning for reasoning-capable models.
             input_messages = self._convert_to_responses_format(
                 messages=messages, vision_detail=vision_detail

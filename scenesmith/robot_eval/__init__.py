@@ -29,7 +29,7 @@ def create_robot_eval_config(
     requiring the full Hydra configuration. Useful for CLI scripts and testing.
 
     Args:
-        model: OpenAI model name. Defaults to OPENAI_MODEL env var or "gpt-5.2".
+        model: OpenAI model name. Defaults to OPENAI_MODEL env var or "gpt-5.5".
         vision_detail: Vision detail level ("low", "high", "auto").
 
     Returns:
@@ -46,7 +46,7 @@ def create_robot_eval_config(
     return OmegaConf.create(
         {
             "openai": {
-                "model": model or os.environ.get("OPENAI_MODEL", "gpt-5.2"),
+                "model": model or os.environ.get("OPENAI_MODEL", "gpt-5.5"),
                 "vision_detail": vision_detail,
             }
         }
